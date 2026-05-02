@@ -32,7 +32,7 @@ def load_config(config_path: str | Path) -> PipelineConfig:
     if not isinstance(raw, dict):
         raise ValueError(f"Config file is empty or malformed: {config_path}")
 
-    config = PipelineConfig(raw, config_path.parent)
+    config = PipelineConfig(raw, Path.cwd())
     config.validate()
 
     logger.info(f"Config loaded: {config_path}")
