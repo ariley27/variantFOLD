@@ -1,0 +1,138 @@
+# =============================================================================
+# variantFOLD Pipeline Configuration
+# =============================================================================
+# All file paths are relative to the project root (variantFOLD/).
+# All positions are 1-based unless otherwise noted.
+
+# -----------------------------------------------------------------------------
+# Project metadata
+# -----------------------------------------------------------------------------
+project:
+  name: "Tgfbr2_3UTR_SNP_analysis"
+  description: "SNP impact on RNA structure and miRNA binding in Tgfbr2 3' UTR"
+  output_dir: "data/output"
+  log_level: "INFO" # DEBUG | INFO | WARNING | ERROR
+
+# -----------------------------------------------------------------------------
+# Input sequences
+# Each entry must have: path, label, and is_reference (exactly one True)
+# Sequences are assumed to be pre-aligned (same coordinate space).
+# Set aligned: false to trigger pairwise alignment before SNP detection.
+# -----------------------------------------------------------------------------
+input:
+  aligned: true
+  sequences:
+    - path: "data/input/C57BL67_3utr.fa"
+      label: "C57BL6J"
+      is_reference: true
+
+    - path: "data/input/129S1SvImJ_3utr.fa"
+      label: "129S1_SvImJ"
+      is_reference: false
+
+# -----------------------------------------------------------------------------
+# SNP detection
+# -----------------------------------------------------------------------------
+snp_detection:
+  max_snps: 15 # Pipeline will warn and halt if exceeded
+  min_allele_freq: null
+    # Set a float (e.g. 0.05) to filter rare alleles
+    # null = keep all detected SNPs
+
+# -----------------------------------------------------------------------------
+# Variant generation
+# For N SNPs, 2^N combinations are generated.
+# max_combinations caps output if 2^N exceeds this threshold.
+# sample_mode randomly selects max_combinations variants instead of halting.
+# -----------------------------------------------------------------------------
+variant_generation:
+  region_label: "Tgfbr2_3UTR" # Label for the region being analyzed (for naming outputs)
+  max_combinations: 1024 # Hard cap; set null for no limit
+  sample_mode: false # true = random sample when cap exceeded
+  sample_seed: 42 # Random seed for reproducibility
+  output_dir: "data/output/variants"
+
+# -----------------------------------------------------------------------------
+# RNA folding (RNAfold / ViennaRNA)
+# -----------------------------------------------------------------------------
+rna_folding:
+  tool: "RNAfold" # Currently supported: RNAfold
+  temperature: 37.0 # Celsius
+  compute_partfunc: true # --partfunc: enables ensemble FE, MEA, diversity
+  compute_mea: true # --MEA: maximum expected accuracy structure
+  output_dir: "data/output/rnafold"
+
+  # Optional: restrict folding to a subregion of the sequence (1-based, inclusive)
+  # Set to null to fold the full sequence.
+  region:
+    start: null
+    end: null
+
+# -----------------------------------------------------------------------------
+# miRNA interaction analysis (IntaRNA)
+# Multiple miRNAs can be listed; each will be run against all variants.
+# -----------------------------------------------------------------------------
+interaction_analysis:
+  tool: "IntaRNA"
+  output_dir: "data/output/intarna"
+  temperature: 37.0
+
+  mirnas:
+    - name: "mmu-miR-106a-5p"
+      sequence: "CAAAGUGCUAACAGUGCAGGUAG"
+
+      # Known / predicted binding region in the TARGET sequence (1-based, inclusive)
+      # Used to filter IntaRNA results and for accessibility analysis.
+      target_region:
+        start: 298
+        end: 305
+
+  # IntaRNA parameters
+  intarna_params:
+    seed_bp: 7 # Minimum base pairs in seed
+    seed_max_up: 0 # Max unpaired bases in seed
+    tAccW: 150 # Target accessibility window
+    tAccL: 100 # Target accessibility max loop length
+    out_mode: "C" # Output mode: C = CSV
+    out_csv_cols: "id1,id2,E,hybridDB,start1,end1,start2,end2"
+
+# -----------------------------------------------------------------------------
+# Accessibility analysis (RNAplfold)
+# Computes per-position unpaired probabilities for the target region.
+# -----------------------------------------------------------------------------
+accessibility:
+  enabled: true
+  tool: "RNAplfold"
+  window: 200 # -W: max base pair span
+  max_bp_span: 150 # -L: max loop length
+  output_dir: "data/output/accessibility"
+
+# -----------------------------------------------------------------------------
+# Comparative analysis
+# Reference label must match exactly one label defined in input.sequences.
+# -----------------------------------------------------------------------------
+comparison:
+  reference_label: "C57BL6J"
+  metrics:
+    - "MFE"
+    - "ensemble_free_energy"
+    - "MEA"
+    - "CFE"
+    - "ensemble_diversity"
+    - "mfe_frequency"
+  output_file: "data/output/comparison_results.csv"
+
+# -----------------------------------------------------------------------------
+# Visualization
+# -----------------------------------------------------------------------------
+visualization:
+  output_dir: "data/output/plots"
+  format: "png" # png | svg | pdf
+  dpi: 150
+
+  plots:
+    mfe_barplot: true
+    mea_barplot: true
+    mfe_vs_mea_scatter: true
+    binding_energy_barplot: true
+    accessibility_heatmap: true

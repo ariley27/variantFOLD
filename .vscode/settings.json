@@ -1,0 +1,9 @@
+{
+  "python.defaultInterpreterPath": "/home/ariley27/miniforge3/envs/rna-tools/bin/python",
+  "terminal.integrated.defaultProfile.linux": "bash",
+  "terminal.integrated.env.linux": {
+    "CONDA_DEFAULT_ENV": "rna-tools"
+  },
+  "editor.formatOnSave": true,
+  "python.analysis.typeCheckingMode": "basic"
+}
