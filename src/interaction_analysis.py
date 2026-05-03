@@ -6,6 +6,7 @@ Also runs RNAplfold for per-position accessibility analysis.
 
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 from dataclasses import dataclass, field
@@ -52,6 +53,20 @@ class InteractionResult:
             "hybrid_structure": self.hybrid_structure,
         }
 
+    @classmethod
+    def from_dict(cls, d: dict) -> "InteractionResult":
+        """Reconstruct an InteractionResult from a dict (e.g. loaded from JSON)."""
+        return cls(
+            variant_label=d["variant_label"],
+            mirna_name=d["mirna_name"],
+            binding_energy=d.get("binding_energy"),
+            target_start=d.get("target_start"),
+            target_end=d.get("target_end"),
+            query_start=d.get("query_start"),
+            query_end=d.get("query_end"),
+            hybrid_structure=d.get("hybrid_structure"),
+        )
+
 
 @dataclass
 class AccessibilityResult:
@@ -73,6 +88,15 @@ class AccessibilityResult:
             "mirna_name": self.mirna_name,
             "mean_accessibility": self.mean_accessibility,
         }
+    
+    @classmethod
+    def from_dict(cls, d: dict) -> "AccessibilityResult":
+        """Reconstruct an AccessibilityResult from a dict (e.g. loaded from JSON)."""
+        return cls(
+            variant_label=d["variant_label"],
+            mirna_name=d["mirna_name"],
+            mean_accessibility=d.get("mean_accessibility"),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -122,10 +146,68 @@ def run_interaction_analysis(
                 )
                 accessibility_results.append(acc_result)
 
+    save_interaction_results(interaction_results, accessibility_results, intarna_dir)
     logger.info(
         f"Interaction analysis complete: "
         f"{len(interaction_results)} IntaRNA result(s), "
         f"{len(accessibility_results)} accessibility result(s)."
+    )
+    return interaction_results, accessibility_results
+
+def save_interaction_results(
+    interaction_results: list[InteractionResult],
+    accessibility_results: list[AccessibilityResult],
+    output_dir: Path,
+) -> None:
+    """
+    Serialize parsed interaction and accessibility results to JSON checkpoints.
+    Written to:
+        <output_dir>/interaction_results.json
+        <output_dir>/accessibility_results.json
+    """
+    int_path = output_dir / "interaction_results.json"
+    acc_path = output_dir / "accessibility_results.json"
+ 
+    with int_path.open("w") as f:
+        json.dump([r.to_dict() for r in interaction_results], f, indent=2)
+    logger.info(f"Interaction results serialized: {int_path}")
+ 
+    with acc_path.open("w") as f:
+        json.dump([r.to_dict() for r in accessibility_results], f, indent=2)
+    logger.info(f"Accessibility results serialized: {acc_path}")
+ 
+ 
+def load_interaction_results(
+    config: PipelineConfig,
+) -> tuple[list[InteractionResult], list[AccessibilityResult]]:
+    """
+    Reload InteractionResult and AccessibilityResult objects from the JSON
+    checkpoints written by save_interaction_results(). Called by main.py
+    when --from-stage skips the interaction stage.
+ 
+    Raises:
+        FileNotFoundError: if either checkpoint file does not exist.
+    """
+    output_dir = config.interaction_analysis.output_dir
+    int_path = output_dir / "interaction_results.json"
+    acc_path = output_dir / "accessibility_results.json"
+ 
+    for path in (int_path, acc_path):
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Interaction checkpoint not found: {path}\n"
+                "Run the pipeline from 'interaction' stage or earlier first."
+            )
+ 
+    with int_path.open() as f:
+        interaction_results = [InteractionResult.from_dict(d) for d in json.load(f)]
+ 
+    with acc_path.open() as f:
+        accessibility_results = [AccessibilityResult.from_dict(d) for d in json.load(f)]
+ 
+    logger.info(
+        f"Loaded {len(interaction_results)} interaction result(s) "
+        f"and {len(accessibility_results)} accessibility result(s) from {output_dir}"
     )
     return interaction_results, accessibility_results
 

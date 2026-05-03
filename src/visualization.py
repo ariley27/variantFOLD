@@ -2,6 +2,15 @@
 visualization.py
 Produces publication-quality plots from the comparison DataFrame.
 All plots are parameterized through config — no hardcoded labels or paths.
+ 
+Standalone usage (no RNAfold, IntaRNA, or comparison re-run required):
+    python -m src.visualization --config config/config.yaml
+ 
+    # Load from a specific CSV instead of the one defined in config:
+    python -m src.visualization --config config/config.yaml --csv path/to/results.csv
+ 
+    # Generate only specific plot types:
+    python -m src.visualization --config config/config.yaml --plots mfe_barplot binding_energy_barplot
 """
 
 from __future__ import annotations
@@ -14,7 +23,12 @@ import matplotlib.ticker as ticker
 import pandas as pd
 import seaborn as sns
 
-from src.config_loader import PipelineConfig
+import argparse
+import sys
+
+from src.config_loader import PipelineConfig, load_config
+from src.comparison import load_comparison_csv, load_config
+from src.comparison import load_comparison_csv
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +87,60 @@ def generate_all_plots(df: pd.DataFrame, config: PipelineConfig) -> list[Path]:
     logger.info(f"{len(saved)} plot(s) saved to: {output_dir}")
     return saved
 
+
+def generate_selected_plots(
+    df: pd.DataFrame,
+    config: PipelineConfig,
+    plot_names: list[str],
+) -> list[Path]:
+    """
+    Generate only the specified plot types, ignoring config.visualization.plots.
+    Used by the standalone CLI when --plots is provided.
+ 
+    Args:
+        df:         Comparison DataFrame.
+        config:     Pipeline config (for output_dir, dpi, format).
+        plot_names: List of plot type names to generate.
+ 
+    Returns:
+        List of Paths to the saved plot files.
+    """
+    output_dir = config.visualization.output_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
+ 
+    fmt = config.visualization.format
+    dpi = config.visualization.dpi
+    saved: list[Path] = []
+ 
+    plot_dispatch = {
+        "mfe_barplot": (_plot_metric_bar, {"metric": "MFE", "delta": True}),
+        "mea_barplot": (_plot_metric_bar, {"metric": "MEA", "delta": True}),
+        "mfe_vs_mea_scatter": (_plot_scatter, {"x": "MFE", "y": "MEA"}),
+        "binding_energy_barplot": (
+            _plot_metric_bar,
+            {"metric": "binding_energy", "delta": True},
+        ),
+        "accessibility_heatmap": (_plot_accessibility_heatmap, {}),
+    }
+ 
+    for plot_name in plot_names:
+        if plot_name not in plot_dispatch:
+            logger.warning(f"Unknown plot type '{plot_name}' — skipping.")
+            continue
+        fn, kwargs = plot_dispatch[plot_name]
+        logger.info(f"Generating plot: {plot_name}")
+        try:
+            fig = fn(df, config, **kwargs)
+            path = output_dir / f"{plot_name}.{fmt}"
+            fig.savefig(path, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            saved.append(path)
+            logger.debug(f"Saved: {path}")
+        except Exception as e:
+            logger.warning(f"Could not generate '{plot_name}': {e}")
+ 
+    logger.info(f"{len(saved)} plot(s) saved to: {output_dir}")
+    return saved
 
 # ---------------------------------------------------------------------------
 # Individual plot functions
@@ -231,3 +299,91 @@ def _plot_accessibility_heatmap(
 
     fig.tight_layout()
     return fig
+
+
+# ---------------------------------------------------------------------------
+# Standalone entry point
+# ---------------------------------------------------------------------------
+ 
+ 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m src.visualization",
+        description=(
+            "Generate plots from an existing comparison CSV.\n"
+            "No RNAfold, IntaRNA, or comparison re-run is performed."
+        ),
+    )
+    parser.add_argument(
+        "--config", "-c",
+        type=Path,
+        required=True,
+        help="Path to the pipeline YAML config file.",
+    )
+    parser.add_argument(
+        "--csv",
+        type=Path,
+        default=None,
+        help=(
+            "Path to comparison CSV. If omitted, uses the path defined in config "
+            "(config.comparison.output_file)."
+        ),
+    )
+    parser.add_argument(
+        "--plots",
+        nargs="+",
+        choices=_ALL_PLOT_NAMES,
+        default=None,
+        metavar="PLOT",
+        help=(
+            f"Which plots to generate. If omitted, all plots enabled in config are "
+            f"produced. Choices: {', '.join(_ALL_PLOT_NAMES)}."
+        ),
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+    )
+    return parser.parse_args()
+ 
+ 
+def _setup_logging(log_level: str) -> None:
+    logging.basicConfig(
+        level=getattr(logging, log_level, logging.INFO),
+        format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        handlers=[logging.StreamHandler(sys.stdout)],
+    )
+ 
+ 
+if __name__ == "__main__":
+    args = _parse_args()
+    _setup_logging(args.log_level)
+ 
+    try:
+        config = load_config(args.config)
+ 
+        # Determine CSV source: CLI override takes priority over config path
+        if args.csv is not None:
+            csv_path = args.csv
+            if not csv_path.exists():
+                raise FileNotFoundError(f"CSV not found: {csv_path}")
+            df = pd.read_csv(csv_path)
+            logger.info(f"Loaded comparison table ({len(df)} rows) from {csv_path}")
+        else:
+            df = load_comparison_csv(config)
+ 
+        # Generate plots — selected subset or all config-enabled
+        if args.plots is not None:
+            saved = generate_selected_plots(df, config, args.plots)
+        else:
+            saved = generate_all_plots(df, config)
+ 
+        print(f"\nDone. {len(saved)} plot(s) written to: {config.visualization.output_dir}")
+        for p in saved:
+            print(f"  {p}")
+ 
+    except Exception as e:
+        logging.getLogger(__name__).error(str(e), exc_info=True)
+        sys.exit(1)

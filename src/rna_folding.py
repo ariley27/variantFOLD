@@ -6,6 +6,7 @@ Designed for easy extension to other ViennaRNA tools (RNAplfold, RNAalifold).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import subprocess
@@ -55,6 +56,22 @@ class FoldingResult:
             "CFE": self.centroid_free_energy,
             "centroid_structure": self.centroid_structure,
         }
+    
+    @classmethod
+    def from_dict(cls, d: dict) -> "FoldingResult":
+        """Reconstruct a FoldingResult from a dict (e.g. loaded from JSON)."""
+        return cls(
+            variant_label=d["variant_label"],
+            mfe=d.get("MFE"),
+            mfe_structure=d.get("mfe_structure"),
+            ensemble_free_energy=d.get("ensemble_free_energy"),
+            mfe_frequency=d.get("mfe_frequency"),
+            ensemble_diversity=d.get("ensemble_diversity"),
+            mea=d.get("MEA"),
+            mea_structure=d.get("mea_structure"),
+            centroid_free_energy=d.get("CFE"),
+            centroid_structure=d.get("centroid_structure"),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +108,39 @@ def run_rnafold_all(
     logger.info(f"RNAfold complete: {len(results)} variant(s) processed.")
     return results
 
+def save_folding_results(results: list[FoldingResult], output_dir: Path) -> Path:
+    """
+    Serialize parsed FoldingResult objects to JSON for checkpoint reuse.
+    Written to <output_dir>/folding_results.json.
+    Returns the path of the written file.
+    """
+    out_path = output_dir / "folding_results.json"
+    with out_path.open("w") as f:
+        json.dump([r.to_dict() for r in results], f, indent=2)
+    logger.info(f"Folding results serialized: {out_path}")
+    return out_path
+ 
+ 
+def load_folding_results(config: PipelineConfig) -> list[FoldingResult]:
+    """
+    Reload FoldingResult objects from the JSON checkpoint written by
+    save_folding_results(). Called by main.py when --from-stage skips
+    the folding stage.
+ 
+    Raises:
+        FileNotFoundError: if the checkpoint file does not exist.
+    """
+    json_path = config.rna_folding.output_dir / "folding_results.json"
+    if not json_path.exists():
+        raise FileNotFoundError(
+            f"Folding checkpoint not found: {json_path}\n"
+            "Run the pipeline from 'folding' stage or earlier first."
+        )
+    with json_path.open() as f:
+        data = json.load(f)
+    results = [FoldingResult.from_dict(d) for d in data]
+    logger.info(f"Loaded {len(results)} folding result(s) from {json_path}")
+    return results
 
 # ---------------------------------------------------------------------------
 # Private helpers

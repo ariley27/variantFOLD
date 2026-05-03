@@ -112,6 +112,9 @@ accessibility:
 # Reference label must match exactly one label defined in input.sequences.
 # -----------------------------------------------------------------------------
 comparison:
+  # Must match the label of the is_reference: true sequence in input.sequences.
+  # The pipeline resolves this to the all-zeros binary variant label automatically.
+  
   reference_label: "C57BL6J"
   metrics:
     - "MFE"

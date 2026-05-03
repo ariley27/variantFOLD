@@ -3,6 +3,9 @@ comparison.py
 Aggregates RNAfold and IntaRNA results across all variants.
 Computes delta metrics relative to the reference variant.
 Produces a structured CSV output.
+ 
+Standalone usage (no RNAfold or IntaRNA re-run required):
+    python -m src.comparison --config config/config.yaml
 """
 
 from __future__ import annotations
@@ -12,9 +15,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.config_loader import PipelineConfig
-from src.rna_folding import FoldingResult
-from src.interaction_analysis import InteractionResult, AccessibilityResult
+import argparse
+import sys
+
+from src.config_loader import PipelineConfig, load_config
+from src.rna_folding import FoldingResult, load_folding_results
+from src.interaction_analysis import InteractionResult, AccessibilityResult, load_interaction_results
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +59,6 @@ def build_comparison_table(
         DataFrame with one row per variant × miRNA combination,
         including raw values and delta columns.
     """
-    ref_label = config.comparison.reference_label
-
     folding_df = _folding_to_df(folding_results)
     interaction_df = _interaction_to_df(interaction_results)
     accessibility_df = _accessibility_to_df(accessibility_results)
@@ -65,6 +69,7 @@ def build_comparison_table(
         accessibility_df, on=["variant_label", "mirna_name"], how="left"
     )
 
+    ref_label = _resolve_reference_label(combined, config.comparison.reference_label)
     combined = _add_delta_columns(combined, ref_label, config)
     combined = _sort_by_mfe(combined)
 
@@ -87,6 +92,25 @@ def save_comparison_csv(df: pd.DataFrame, config: PipelineConfig) -> Path:
     logger.info(f"Comparison CSV written: {output_path}")
     return output_path
 
+
+def load_comparison_csv(config: PipelineConfig) -> pd.DataFrame:
+    """
+    Reload the comparison DataFrame from the CSV checkpoint written by
+    save_comparison_csv(). Called by main.py when --from-stage visualization
+    is requested, and by visualization.py when run standalone.
+ 
+    Raises:
+        FileNotFoundError: if the CSV does not exist.
+    """
+    csv_path = config.comparison.output_file
+    if not csv_path.exists():
+        raise FileNotFoundError(
+            f"Comparison CSV not found: {csv_path}\n"
+            "Run the pipeline from 'comparison' stage or earlier first."
+        )
+    df = pd.read_csv(csv_path)
+    logger.info(f"Loaded comparison table ({len(df)} rows) from {csv_path}")
+    return df
 
 # ---------------------------------------------------------------------------
 # Private helpers — dataframe construction
@@ -115,6 +139,34 @@ def _accessibility_to_df(results: list[AccessibilityResult]) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # Private helpers — delta computation
 # ---------------------------------------------------------------------------
+
+
+def _resolve_reference_label(df: pd.DataFrame, configured_label: str) -> str:
+    """
+    Return the binary variant label that represents the reference (all-reference-allele)
+    variant.
+
+    Config's reference_label is a sequence name (e.g. 'C57BL6J'), not a binary label.
+    Variant labels in the DataFrame are always binary strings ('0000', '0010', …).
+    The reference variant is always the all-zeros label ('000…0' of length = n_snps).
+
+    Falls back to configured_label as-is if it already appears in variant_label
+    (supports the case where a user explicitly sets reference_label to a binary string).
+    """
+    if df.empty:
+        logger.warning("No variants in results; cannot derive binary reference label.")
+        return configured_label
+
+    if configured_label in df["variant_label"].values:
+        return configured_label
+
+    n_snps = len(df["variant_label"].iloc[0])
+    binary_ref = "0" * n_snps
+    logger.info(
+        f"Config reference_label '{configured_label}' is a sequence name, not a binary "
+        f"label. Auto-derived reference variant label: '{binary_ref}'."
+    )
+    return binary_ref
 
 
 def _add_delta_columns(
@@ -176,3 +228,61 @@ def _sort_by_mfe(df: pd.DataFrame) -> pd.DataFrame:
     if "MFE" in df.columns:
         return df.sort_values("MFE", ascending=True).reset_index(drop=True)
     return df
+
+# ---------------------------------------------------------------------------
+# Standalone entry point
+# ---------------------------------------------------------------------------
+ 
+ 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m src.comparison",
+        description=(
+            "Rebuild the comparison CSV from saved folding and interaction results.\n"
+            "No RNAfold or IntaRNA re-run is performed."
+        ),
+    )
+    parser.add_argument(
+        "--config", "-c",
+        type=Path,
+        required=True,
+        help="Path to the pipeline YAML config file.",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+    )
+    return parser.parse_args()
+ 
+ 
+def _setup_logging(log_level: str) -> None:
+    logging.basicConfig(
+        level=getattr(logging, log_level, logging.INFO),
+        format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        handlers=[logging.StreamHandler(sys.stdout)],
+    )
+
+ 
+if __name__ == "__main__":
+    args = _parse_args()
+    _setup_logging(args.log_level)
+ 
+    try:
+        config = load_config(args.config)
+ 
+        folding_results = load_folding_results(config)
+        interaction_results, accessibility_results = load_interaction_results(config)
+ 
+        df = build_comparison_table(
+            folding_results, interaction_results, accessibility_results, config
+        )
+        csv_path = save_comparison_csv(df, config)
+ 
+        print(f"\nDone. Comparison CSV written to: {csv_path}")
+        print(df.to_string(max_rows=10))
+ 
+    except Exception as e:
+        logging.getLogger(__name__).error(str(e), exc_info=True)
+        sys.exit(1)
