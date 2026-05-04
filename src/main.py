@@ -1,6 +1,9 @@
 """
 main.py
 Pipeline entry point. Orchestrates all modules in order.
+Setup environment:
+    module load anaconda3/2024.02-1
+    conda activate rna-tools
 
 Full run:
     python -m src.main --config config/config.yaml
@@ -26,7 +29,7 @@ from pathlib import Path
 from src.config_loader import load_config, PipelineConfig
 from src.input_processing import load_sequences
 from src.snp_detection import detect_snps
-from src.variant_generation import generate_variants, write_variants_to_fasta
+from src.variant_generation import generate_variants, load_variants_from_fasta, write_variants_to_fasta
 from src.rna_folding import run_rnafold_all, save_folding_results, load_folding_results
 from src.interaction_analysis import run_interaction_analysis, save_interaction_results, load_interaction_results
 from src.comparison import build_comparison_table, save_comparison_csv, load_comparison_csv
@@ -103,7 +106,8 @@ def run_pipeline(config: PipelineConfig, from_stage: str) -> None:
         variants = generate_variants(reference, snps, config)
         write_variants_to_fasta(variants, config.variant_generation.output_dir)
     else:
-        variants = None
+        logger.info("=== Stage 3: Variant Generation [SKIPPED — loading from disk] ===")
+        variants = load_variants_from_fasta(config.variant_generation.output_dir)
 
     # ------------------------------------------------------------------
     # Stage 4 — RNA folding

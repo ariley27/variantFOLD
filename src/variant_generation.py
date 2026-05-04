@@ -78,6 +78,62 @@ def write_variants_to_fasta(variants: list[Variant], output_dir: Path) -> None:
     logger.info(f"FASTA files written to: {output_dir}")
 
 
+def load_variants_from_fasta(output_dir: Path) -> list[Variant]:
+    """
+    Reconstruct Variant objects from FASTA files previously written by
+    write_variants_to_fasta. Used when skipping the variant generation stage.
+
+    Reads all files matching the pattern {binary_label}_variant.fasta in
+    output_dir. Returns variants sorted by binary_label.
+
+    Note: allele_map is not stored in FASTA files and will be empty on
+    loaded variants. Downstream stages only require binary_label, sequence,
+    and fasta_header.
+
+    Args:
+        output_dir: Directory containing *_variant.fasta files.
+
+    Returns:
+        List of Variant objects sorted by binary_label.
+
+    Raises:
+        FileNotFoundError: If output_dir does not exist or contains no variant files.
+    """
+    if not output_dir.exists():
+        raise FileNotFoundError(
+            f"Variant output directory not found: {output_dir}. "
+            "Run the pipeline from the variant generation stage first."
+        )
+
+    fasta_files = sorted(output_dir.glob("*_variant.fasta"))
+    if not fasta_files:
+        raise FileNotFoundError(
+            f"No variant FASTA files found in: {output_dir}. "
+            "Run the pipeline from the variant generation stage first."
+        )
+
+    variants: list[Variant] = []
+    for fasta_path in fasta_files:
+        binary_label = fasta_path.name.removesuffix("_variant.fasta")
+        lines = fasta_path.read_text().splitlines()
+        if len(lines) < 2 or not lines[0].startswith(">"):
+            raise ValueError(f"Malformed FASTA file: {fasta_path}")
+        fasta_header = lines[0][1:]  # strip leading '>'
+        sequence = "".join(lines[1:])
+        variants.append(
+            Variant(
+                binary_label=binary_label,
+                sequence=sequence,
+                allele_map={},
+                fasta_header=fasta_header,
+            )
+        )
+        logger.debug(f"Loaded: {fasta_path.name}")
+
+    logger.info(f"Loaded {len(variants)} variant(s) from: {output_dir}")
+    return variants
+
+
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
