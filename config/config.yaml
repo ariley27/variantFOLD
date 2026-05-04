@@ -84,8 +84,9 @@ interaction_analysis:
       # Known / predicted binding region in the TARGET sequence (1-based, inclusive)
       # Used to filter IntaRNA results and for accessibility analysis.
       target_region:
-        start: 298
-        end: 305
+        start: 298 
+        end: 305 
+
 
   # IntaRNA parameters
   intarna_params:
@@ -103,9 +104,10 @@ interaction_analysis:
 accessibility:
   enabled: true
   tool: "RNAplfold"
-  window: 200 # -W: max base pair span
-  max_bp_span: 150 # -L: max loop length
+  window: 200
+  max_bp_span: 150
   output_dir: "data/output/accessibility"
+  # u is now set dynamically from IntaRNA binding_end — no static param needed
 
 # -----------------------------------------------------------------------------
 # Comparative analysis
@@ -137,5 +139,5 @@ visualization:
     mfe_barplot: true
     mea_barplot: true
     mfe_vs_mea_scatter: true
-    binding_energy_barplot: true
+    binding_energy_barplot: false
     accessibility_heatmap: true
